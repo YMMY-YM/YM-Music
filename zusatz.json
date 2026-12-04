@@ -1,0 +1,18 @@
+{
+  "hinweis": "Feste Zusatzliste (TikTok-Charts Deutschland und weltweite Trend-Sounds, Stand 4. Dezember 2026, Quelle: tokchart.com). Hier kannst du selbst Songs ergaenzen: title, artist und optional genres.",
+  "songs": [
+    {"title": "365", "artist": "Sampagne", "chart": "Deutschland", "de_rank": 1, "per_day": 6960},
+    {"title": "ICH LIEB DICH JEDEN TAG", "artist": "AFFRONT", "chart": "Deutschland", "de_rank": 2, "per_day": 10997},
+    {"title": "Last Christmas", "artist": "Wham!", "chart": "Deutschland", "de_rank": 3, "per_day": 29366},
+    {"title": "Boom Clap", "artist": "Charli xcx", "chart": "Deutschland", "de_rank": 4, "per_day": 41343},
+    {"title": "Не виновен", "artist": "Icegergert", "chart": "Deutschland", "de_rank": 5, "per_day": 3388},
+    {"title": "All I Want for Christmas Is You", "artist": "Mariah Carey", "chart": "Deutschland", "de_rank": 6, "per_day": 27641},
+    {"title": "WAS HAST DU MIT MIR GEMACHT", "artist": "Helene Fischer", "chart": "Deutschland", "de_rank": 7, "per_day": 43834},
+    {"title": "Take My Breath Away", "artist": "Swiss QDrive", "chart": "Deutschland", "de_rank": 8, "per_day": 25739},
+    {"title": "The Fox (What Does the Fox Say?)", "artist": "Ylvis", "chart": "Deutschland", "de_rank": 9, "per_day": 19272},
+    {"title": "Shotta's.", "artist": "Season 25", "chart": "Deutschland", "de_rank": 10, "per_day": 18770},
+    {"title": "Christmas", "artist": "Axby", "per_day": 85929},
+    {"title": "Rockin' Around The Christmas Tree", "artist": "Brenda Lee", "per_day": 22073},
+    {"title": "Babydoll", "artist": "Jamie Miller", "per_day": 40030}
+  ]
+}
