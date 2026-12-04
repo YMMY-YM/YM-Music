@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Trendwelle">
 <meta name="robots" content="noindex, nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://*.mzstatic.com; media-src https://*.itunes.apple.com https://*.apple.com; connect-src 'self' https://itunes.apple.com; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://*.mzstatic.com https://i.scdn.co; media-src https://*.itunes.apple.com https://*.apple.com; connect-src 'self' https://itunes.apple.com https://accounts.spotify.com https://api.spotify.com; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Trendwelle</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -19,24 +19,8 @@
 </head>
 <body>
 
-<!-- Sperrbildschirm -->
-<section id="lock" class="lock">
-  <div class="lock-card">
-    <img class="logo" src="icon.svg" alt="">
-    <h1>Trendwelle</h1>
-    <p class="muted">Die TikTok-Trends als Musik-Player.</p>
-    <form id="lockForm">
-      <label for="pw">Passwort</label>
-      <input id="pw" type="password" autocomplete="current-password" required>
-      <label class="check"><input id="remember" type="checkbox" checked> Auf diesem Gerät angemeldet bleiben</label>
-      <button class="btn primary" type="submit" id="unlockBtn">Entsperren</button>
-      <p id="lockMsg" class="msg" role="alert"></p>
-    </form>
-  </div>
-</section>
-
 <!-- App -->
-<main id="app" hidden>
+<main id="app">
   <header class="top">
     <div class="brand">
       <img class="logo sm" src="icon.svg" alt="">
@@ -45,8 +29,8 @@
         <p class="muted small" id="stand"></p>
       </div>
     </div>
-    <button class="icon-btn" id="logout" title="Sperren" aria-label="App sperren">
-      <svg viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"/></svg>
+    <button class="icon-btn" id="settings" title="Wiedergabe" aria-label="Wiedergabe-Einstellungen">
+      <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
     </button>
   </header>
 
@@ -114,7 +98,7 @@
     <p class="empty" id="plListEmpty" hidden>Diese Playlist ist leer. Unter „Entdecken“ bei einem Song auf das Plus tippen.</p>
   </section>
 
-  <p class="foot muted small">Wiedergabe: 30-Sekunden-Vorschauen von Apple. Den ganzen Song öffnest du im Player über Apple Music oder Spotify. Trenddaten: tokchart.com.</p>
+  <p class="foot muted small">Ganze Songs über Spotify Premium (Einstellungen oben rechts), sonst 30-Sekunden-Vorschauen von Apple. Trenddaten: tokchart.com.</p>
 </main>
 
 <!-- Mini-Player -->
@@ -131,6 +115,7 @@
 <!-- Vollbild-Player -->
 <section class="full" id="full" hidden aria-label="Player">
   <button class="icon-btn close" id="closeFull" aria-label="Player schließen"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+  <button class="engine" id="engineInfo"></button>
   <div class="full-art"><img id="fullCover" alt=""></div>
   <div class="full-meta">
     <div>
@@ -174,8 +159,8 @@
 
 <audio id="audio" preload="auto" playsinline></audio>
 
-<script src="config.js"></script>
 <script src="songs.js"></script>
+<script src="spotify.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

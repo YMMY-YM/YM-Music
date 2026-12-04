@@ -3,7 +3,6 @@
 /* Trendwelle – alle Nutzerdaten (Playlists, Favoriten, Anmeldung) bleiben im Browser dieses Geräts.
    Es gibt keinen eigenen Server und keine Analyse- oder Werbedienste. */
 const $ = id => document.getElementById(id);
-const CFG = window.TW_CONFIG || {};
 const DATA = window.TW_DATA || { songs: [], stand: '' };
 const SONGS = DATA.songs;
 const store = {
@@ -27,34 +26,7 @@ const ICON = {
 let toastT;
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2200); }
 
-/* ---------- Passwortschutz (PBKDF2, läuft komplett lokal) ---------- */
-const hexBytes = h => new Uint8Array((h.match(/../g) || []).map(b => parseInt(b, 16)));
-const toHex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
-async function derive(pw) {
-  const enc = new TextEncoder();
-  if (!CFG.iter) return toHex(await crypto.subtle.digest('SHA-256', enc.encode(CFG.salt + pw)));
-  const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
-  return toHex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: hexBytes(CFG.salt), iterations: CFG.iter }, key, 256));
-}
-function unlocked() { return CFG.hash && (sessionStorage.getItem('tw_ok') === CFG.hash || store.get('ok') === CFG.hash); }
-function showApp() { $('lock').hidden = true; $('app').hidden = false; init(); }
-$('lockForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  if (!CFG.hash) { $('lockMsg').textContent = 'Noch kein Passwort festgelegt. Siehe README: „Passwort festlegen“.'; return; }
-  $('unlockBtn').disabled = true; $('lockMsg').textContent = 'Prüfe …';
-  let h;
-  try { h = await derive($('pw').value); }
-  catch { $('lockMsg').textContent = 'Die App muss über https geöffnet werden.'; $('unlockBtn').disabled = false; return; }
-  $('unlockBtn').disabled = false;
-  if (h !== CFG.hash) { $('lockMsg').textContent = 'Falsches Passwort.'; $('pw').select(); return; }
-  $('lockMsg').textContent = '';
-  sessionStorage.setItem('tw_ok', h);
-  if ($('remember').checked) store.set('ok', h);
-  showApp();
-});
-$('logout').addEventListener('click', () => {
-  audio.pause(); sessionStorage.removeItem('tw_ok'); store.set('ok', null); location.reload();
-});
+function showApp() { init(); }
 
 /* ---------- Gespeicherte Daten (nur lokal) ---------- */
 const snap = s => ({ id: s.id, title: s.title, artist: s.artist, cover: s.cover, preview: s.preview, apple: s.apple, spotify: s.spotify, genres: s.genres || [], charts: s.charts || [], perDay: s.perDay || 0 });
@@ -275,75 +247,157 @@ $('plImport').onchange = async e => {
   } catch { toast('Diese Datei ist keine Trendwelle-Sicherung'); }
 };
 
-/* ---------- Player ---------- */
+/* ---------- Player (zwei Wege: ganze Songs über Spotify oder 30-Sek.-Vorschau) ---------- */
 const audio = $('audio');
+const SP = window.TWSpotify;
 let queue = [], qi = 0, shuffle = store.get('shuffle', false), repeat = store.get('repeat', false);
-function current() { return queue[qi]; }
+let spNow = null, spState = null, spPoll = null;
+const useSpotify = () => SP.connected() && store.get('engine', 'spotify') === 'spotify';
+const isPlaying = () => useSpotify() ? !!(spState && spState.playing) : !audio.paused;
+function current() { return useSpotify() && spNow ? spNow : queue[qi]; }
 function playQueue(list, start, shuf) {
   if (!list.length) return;
   queue = list.slice(); qi = start || 0;
   if (shuf) { shuffle = true; store.set('shuffle', true); qi = Math.floor(Math.random() * queue.length); }
-  load(true);
+  if (useSpotify()) spPlay(); else load(true);
 }
+
+/* --- Spotify --- */
+async function spPlay() {
+  audio.pause();
+  spNow = queue[qi]; refresh();
+  toast('Verbinde mit Spotify …');
+  try {
+    const r = await SP.playList(queue, qi, shuffle, (d, n) => { if (n > 3) toast(`Suche Songs bei Spotify ${d}/${n}`); });
+    toast(`Läuft in voller Länge auf „${r.device}“` + (r.missing ? ` · ${r.missing} nicht bei Spotify` : ''));
+    spStartPolling(); setTimeout(spRefresh, 700);
+  } catch (e) { spError(e, spPlay); }
+}
+function spError(e, retry) {
+  const c = e && e.code;
+  if (c === 'NO_DEVICE') {
+    openSheet('Spotify-App öffnen', `<p class="muted m0">Die Spotify-App muss einmal kurz geöffnet sein, damit Trendwelle sie fernsteuern kann. Öffne Spotify, wechsle zurück und tippe auf „Nochmal“.</p>
+      <a class="btn ghost wide" href="spotify:" rel="noopener noreferrer">Spotify öffnen</a><button class="btn primary wide" id="spRetry">Nochmal</button>`);
+    $('spRetry').onclick = () => { closeSheet(); retry && retry(); };
+  } else if (c === 'NO_LOGIN' || c === 'NO_CLIENT') { toast(e.message); openSettings(); }
+  else toast(e && e.message ? e.message : 'Spotify ist gerade nicht erreichbar.');
+}
+async function spRefresh() {
+  if (!useSpotify()) return;
+  try {
+    const st = await SP.state();
+    spState = st;
+    if (st) {
+      const id = SP.songIdForUri(st.uri);
+      const mine = id != null ? findSong(id) : null;
+      spNow = { ...(mine || {}), id: mine ? mine.id : st.uri, title: st.title, artist: st.artist, cover: st.cover || (mine && mine.cover), spotify: st.spotify, apple: mine ? mine.apple : '', genres: mine ? mine.genres : [], perDay: mine ? mine.perDay : 0 };
+      shuffle = st.shuffle; repeat = st.repeat;
+    }
+    updatePlayerUI(); spTick();
+    if (tab === 'disc') render(); else if (openPl) renderPlDetail();
+  } catch (e) { if (e.code === 'NO_LOGIN') { spStopPolling(); toast(e.message); } }
+}
+function spStartPolling() { spStopPolling(); spPoll = setInterval(() => { if (!document.hidden) spRefresh(); }, 4000); }
+function spStopPolling() { clearInterval(spPoll); spPoll = null; }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && useSpotify() && spPoll) spRefresh(); });
+function spTick() { // Fortschritt zwischen zwei Abfragen weiterzählen
+  if (!useSpotify() || !spState) return;
+  const p = spState.progress + (spState.playing ? Date.now() - spState.at : 0);
+  const d = spState.duration || 1;
+  showProgress(Math.min(p, d) / 1000, d / 1000);
+}
+setInterval(spTick, 500);
+async function spCtl(fn, ...a) {
+  try { await SP.ctl[fn](...a); setTimeout(spRefresh, 500); }
+  catch (e) { spError(e, () => spCtl(fn, ...a)); }
+}
+
+/* --- Vorschau (Apple) --- */
 async function freshPreview(s) { // veraltete Vorschau-Adresse bei Apple neu nachschlagen (nur die Song-ID wird gesendet)
   try { const j = await (await fetch(`https://itunes.apple.com/lookup?id=${Number(s.id)}&country=DE`, { referrerPolicy: 'no-referrer', credentials: 'omit' })).json(); return j.results?.[0]?.previewUrl || null; }
   catch { return null; }
 }
 function load(autoplay) {
-  const s = current(); if (!s) return;
+  const s = queue[qi]; if (!s) return;
   audio.dataset.retry = '';
   audio.src = safeUrl(s.preview);
   if (autoplay) audio.play().catch(() => {});
   setMediaSession(s); refresh();
 }
 audio.addEventListener('error', async () => {
-  const s = current(); if (!s || !audio.getAttribute('src')) return;
+  const s = queue[qi]; if (!s || !audio.getAttribute('src') || useSpotify()) return;
   if (audio.dataset.retry) { next(); return; }
   audio.dataset.retry = '1';
   const url = await freshPreview(s);
   if (url) { s.preview = url; audio.src = url; audio.play().catch(() => {}); } else next();
 });
+
+/* --- gemeinsame Steuerung --- */
 function next() {
+  if (useSpotify()) { spCtl('next'); return; }
   if (!queue.length) return;
   if (shuffle && queue.length > 1) { let n; do { n = Math.floor(Math.random() * queue.length); } while (n === qi); qi = n; }
   else qi = (qi + 1) % queue.length;
   load(true);
 }
 function prev() {
+  if (useSpotify()) { spCtl('prev'); return; }
   if (!queue.length) return;
   if (audio.currentTime > 3) { audio.currentTime = 0; return; }
   qi = (qi - 1 + queue.length) % queue.length; load(true);
 }
-function toggle() { if (!current()) { playQueue(view, 0); return; } audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
+function toggle() {
+  if (useSpotify()) {
+    if (!spState) { if (queue.length) spPlay(); else playQueue(view, 0); return; }
+    spState.playing ? spCtl('pause') : spCtl('resume');
+    spState.progress += spState.playing ? Date.now() - spState.at : 0; spState.at = Date.now(); spState.playing = !spState.playing; updatePlayIcons();
+    return;
+  }
+  if (!current()) { playQueue(view, 0); return; }
+  audio.paused ? audio.play().catch(() => {}) : audio.pause();
+}
 audio.addEventListener('ended', () => repeat ? (audio.currentTime = 0, audio.play()) : next());
 audio.addEventListener('play', updatePlayIcons);
 audio.addEventListener('pause', updatePlayIcons);
-audio.addEventListener('loadedmetadata', () => { $('seek').max = audio.duration || 30; $('tDur').textContent = fmtT(audio.duration); });
+audio.addEventListener('loadedmetadata', () => showProgress(audio.currentTime, audio.duration || 30));
 let seeking = false;
-audio.addEventListener('timeupdate', () => {
-  const d = audio.duration || 30, t = audio.currentTime;
-  $('miniProg').style.width = (t / d * 100) + '%';
+function showProgress(t, d) {
+  $('miniProg').style.width = (t / (d || 1) * 100) + '%';
+  $('seek').max = d || 30;
   if (!seeking) $('seek').value = t;
-  $('tCur').textContent = fmtT(t);
+  if (!seeking) $('tCur').textContent = fmtT(t);
+  $('tDur').textContent = fmtT(d);
+}
+audio.addEventListener('timeupdate', () => {
+  if (useSpotify()) return;
+  showProgress(audio.currentTime, audio.duration || 30);
   if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && audio.duration) {
-    try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: t, playbackRate: 1 }); } catch {}
+    try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: 1 }); } catch {}
   }
 });
 $('seek').addEventListener('input', () => { seeking = true; $('tCur').textContent = fmtT($('seek').value); });
-$('seek').addEventListener('change', () => { audio.currentTime = Number($('seek').value); seeking = false; });
+$('seek').addEventListener('change', () => {
+  const v = Number($('seek').value); seeking = false;
+  if (useSpotify()) { if (spState) { spState.progress = v * 1000; spState.at = Date.now(); } spCtl('seek', v * 1000); }
+  else audio.currentTime = v;
+});
 function updatePlayIcons() {
-  const ic = audio.paused ? ICON.play : ICON.pause;
+  const ic = isPlaying() ? ICON.pause : ICON.play;
   $('miniPlay').innerHTML = ic; $('play').innerHTML = ic;
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
+  if ('mediaSession' in navigator && !useSpotify()) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
 }
 function updatePlayerUI() {
   const s = current(); if (!s) return;
   $('mini').hidden = false;
-  $('miniCover').src = $('fullCover').src = safeUrl(s.cover);
+  $('miniCover').src = $('fullCover').src = safeUrl(s.cover) || 'icon.svg';
   $('miniTitle').textContent = $('fullTitle').textContent = s.title;
   $('miniArtist').textContent = $('fullArtist').textContent = s.artist;
-  $('lnkApple').href = safeUrl(s.apple) || '#'; $('lnkSpotify').href = safeUrl(s.spotify) || '#';
+  $('lnkApple').href = safeUrl(s.apple) || '#'; $('lnkApple').hidden = !safeUrl(s.apple);
+  $('lnkSpotify').href = safeUrl(s.spotify) || '#';
+  $('lnkSpotify').textContent = useSpotify() ? 'In Spotify ansehen' : 'In Spotify öffnen';
+  $('engineInfo').textContent = useSpotify() ? `Ganze Songs über Spotify${spState && spState.device ? ' · ' + spState.device : ''}` : '30-Sekunden-Vorschau · ganze Songs: Wiedergabe-Einstellungen';
   $('fullFav').innerHTML = ICON.heart; $('fullFav').classList.toggle('on', isFav(s.id));
+  $('fullFav').hidden = $('fullAdd').hidden = typeof s.id !== 'number';
   $('shuf').classList.toggle('on', shuffle); $('rep').classList.toggle('on', repeat);
   document.title = `${s.title} · Trendwelle`;
   updatePlayIcons();
@@ -352,17 +406,53 @@ $('miniPlay').onclick = toggle; $('play').onclick = toggle;
 $('miniNext').onclick = next; $('next').onclick = next; $('prev').onclick = prev;
 $('playAll').onclick = () => { shuffle = false; store.set('shuffle', false); playQueue(view, 0); };
 $('shuffleAll').onclick = () => playQueue(view, 0, true);
-$('shuf').onclick = () => { shuffle = !shuffle; store.set('shuffle', shuffle); updatePlayerUI(); };
-$('rep').onclick = () => { repeat = !repeat; store.set('repeat', repeat); updatePlayerUI(); };
+$('shuf').onclick = () => { shuffle = !shuffle; store.set('shuffle', shuffle); updatePlayerUI(); if (useSpotify()) spCtl('shuffle', shuffle); };
+$('rep').onclick = () => { repeat = !repeat; store.set('repeat', repeat); updatePlayerUI(); if (useSpotify()) spCtl('repeat', repeat); };
 $('fullFav').onclick = () => current() && toggleFav(current().id);
 $('fullAdd').onclick = () => pickPlaylist(current());
-$('openFull').onclick = () => { $('full').hidden = false; };
+$('openFull').onclick = () => { $('full').hidden = false; if (useSpotify()) spRefresh(); };
 $('closeFull').onclick = () => { $('full').hidden = true; };
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (!$('sheetBg').hidden) closeSheet(); else $('full').hidden = true; return; }
   if (e.target.tagName === 'INPUT' || !$('sheetBg').hidden) return;
-  if (e.key === ' ' && !$('app').hidden && !e.target.closest('.row,button')) { e.preventDefault(); toggle(); }
+  if (e.key === ' ' && !e.target.closest('.row,button')) { e.preventDefault(); toggle(); }
 });
+
+/* ---------- Einstellungen: Wiedergabe ---------- */
+function openSettings() {
+  const on = SP.connected(), eng = useSpotify() ? 'spotify' : 'preview';
+  openSheet('Wiedergabe', `
+    <label class="opt"><input type="radio" name="eng" value="spotify" ${eng === 'spotify' ? 'checked' : ''} ${on ? '' : 'disabled'}><span>Ganze Songs über Spotify<br><small>${on ? 'Verbunden' : 'Noch nicht verbunden'} · Premium nötig</small></span></label>
+    <label class="opt"><input type="radio" name="eng" value="preview" ${eng === 'preview' ? 'checked' : ''}><span>30-Sekunden-Vorschau<br><small>ohne Konto</small></span></label>
+    ${on ? `<button class="btn ghost wide" id="spOut">Spotify trennen</button>` : `
+    <div class="setup">
+      <p class="m0"><b>Spotify einmalig verbinden</b></p>
+      <ol class="steps">
+        <li><a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer">developer.spotify.com/dashboard</a> öffnen, mit deinem Spotify-Konto anmelden, <b>Create app</b>.</li>
+        <li>Name: Trendwelle. Bei <b>Redirect URI</b> genau diese Adresse eintragen und <b>Add</b> tippen:<code id="spUri"></code><button class="btn ghost mt" id="spCopy" type="button">Adresse kopieren</button></li>
+        <li>Bei den APIs <b>Web API</b> ankreuzen, speichern. Dann die <b>Client ID</b> kopieren und hier einfügen:</li>
+      </ol>
+      <input type="text" id="spClient" placeholder="Client ID" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Spotify Client ID">
+      <button class="btn primary wide" id="spIn">Mit Spotify verbinden</button>
+      <p class="muted small m0">Spotify erfährt, welche Songs du abspielst. Deine Playlists bleiben auf diesem Gerät.</p>
+    </div>`}`);
+  if (!on) {
+    $('spUri').textContent = SP.redirectUri(); $('spClient').value = SP.clientId();
+    $('spCopy').onclick = async () => { try { await navigator.clipboard.writeText(SP.redirectUri()); toast('Adresse kopiert'); } catch { toast('Bitte von Hand kopieren'); } };
+    $('spIn').onclick = async () => {
+      const id = $('spClient').value.trim();
+      if (!/^[0-9a-f]{32}$/i.test(id)) { toast('Die Client ID hat 32 Zeichen (0–9, a–f)'); return; }
+      try { await SP.login(id); } catch (e) { toast(e.message); }
+    };
+  } else $('spOut').onclick = () => { SP.logout(); spStopPolling(); spNow = spState = null; store.set('engine', 'preview'); closeSheet(); toast('Spotify getrennt'); refresh(); };
+  for (const r of $('sheetBody').querySelectorAll('input[name=eng]')) r.onchange = () => {
+    store.set('engine', r.value); spNow = spState = null;
+    if (r.value === 'spotify') { audio.pause(); spStartPolling(); spRefresh(); } else spStopPolling();
+    toast(r.value === 'spotify' ? 'Ganze Songs über Spotify' : '30-Sekunden-Vorschau'); refresh();
+  };
+}
+$('settings').onclick = openSettings;
+$('engineInfo').onclick = openSettings;
 
 /* ---------- Auto, Bluetooth, Sperrbildschirm (Media Session) ---------- */
 function setMediaSession(s) {
@@ -374,7 +464,7 @@ function setMediaSession(s) {
 }
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession, set = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
-  set('play', () => audio.play()); set('pause', () => audio.pause());
+  set('play', () => useSpotify() ? spCtl('resume') : audio.play()); set('pause', () => useSpotify() ? spCtl('pause') : audio.pause());
   set('nexttrack', next); set('previoustrack', prev);
   set('seekto', d => { audio.currentTime = d.seekTime; });
 }
@@ -390,7 +480,13 @@ function init() {
   if (DATA.stand) $('stand').textContent = 'Trends vom ' + new Date(DATA.stand + 'T12:00').toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
   if (!['Alle', 'Favoriten', ...GENRE_ORDER].includes(filter)) filter = 'Alle';
   refresh();
+  if (useSpotify()) { spStartPolling(); spRefresh(); }
 }
+// Rückkehr von der Spotify-Anmeldung
+SP.handleRedirect().then(ok => {
+  if (ok === true) { store.set('engine', 'spotify'); toast('Mit Spotify verbunden – ganze Songs aktiv'); if (started) { spStartPolling(); spRefresh(); refresh(); } }
+  else if (ok === false) toast('Verbindung mit Spotify fehlgeschlagen. Redirect URI und Client ID prüfen.');
+});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-if (unlocked()) showApp(); else $('pw').focus();
+showApp();
 }
